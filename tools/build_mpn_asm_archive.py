@@ -86,6 +86,17 @@ def compile_one(idx: int, asm_abs: str, op: str, top_srcdir: str,
         shutil.rmtree(stage, ignore_errors=True)
 
 
+def have_tool(tool: str) -> bool:
+    """True if `tool` can be launched: a bare name on PATH, or an actual path.
+
+    shutil.which() doesn't try the .exe suffix when given a path with a
+    directory part, so paths are checked by hand.
+    """
+    if not os.path.dirname(tool):
+        return shutil.which(tool) is not None
+    return os.path.isfile(tool) or os.path.isfile(tool + ".exe")
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--asm-json", required=True,
@@ -108,6 +119,22 @@ def main():
                    help="Keep .s/.o files for debugging (default: discard "
                         "after archive).")
     args = p.parse_args()
+
+    # Fail early and clearly if a tool is missing; otherwise the first worker
+    # thread dies with a bare "[WinError 2] cannot find the file specified"
+    # that doesn't say which program it was looking for.
+    for flag, tool, hint in (
+            ("--m4", args.m4,
+             "GNU m4 is not part of the MinGW toolchain. Put an m4 on PATH "
+             "(on Windows e.g. GnuWin32 or MSYS2 m4.exe), pass its full path "
+             "with the gmp_m4 GN arg, or set gmp_use_asm=false for a pure C "
+             "build."),
+            ("--as", args.as_bin, "Check the gmp_as GN arg."),
+            ("--ar", args.ar, "Check the gmp_ar GN arg.")):
+        if not have_tool(tool):
+            raise SystemExit(
+                f"build_mpn_asm_archive.py: cannot find {flag} program "
+                f"'{tool}'.\n{hint}")
 
     with open(args.asm_json) as f:
         asm_data = json.load(f)

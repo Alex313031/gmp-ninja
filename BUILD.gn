@@ -157,6 +157,8 @@ shared_library("libgmp") {
   sources = gmp_core_sources
   public_deps = gmp_module_deps
   if (gmp_asm_enabled) {
+    # Leave the asm-provided functions out of missing/mpn_sec_ops.c.
+    defines += gmp_asm_have_defines
     # Pull libgmp_asm.a into the link.  The asm objects override the
     # generic-C versions of the same functions (which are dropped from
     # the mpn source_set below to avoid duplicate-symbol errors).
@@ -215,7 +217,7 @@ static_library("libgmp_static") {
 # _static variants and they'd just be duplicates.
 if (gmp_asm_enabled) {
   static_library("libgmp_static_with_asm") {
-    defines = [ "_LIB" ]
+    defines = [ "_LIB" ] + gmp_asm_have_defines
     configs += [ ":gmp_config" ]
     sources = gmp_core_sources
     public_deps = gmp_module_deps  # mpn_no_asm_overlap branch

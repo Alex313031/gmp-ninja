@@ -37,6 +37,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 
 
@@ -100,7 +101,7 @@ comb_tables
 # (configure.ac line 3047: gmp_mpn_functions_optional)
 GMP_MPN_FUNCTIONS_OPTIONAL = """
 umul udiv
-invert_limb sqr_diagonal sqr_diag_addlsh1
+invert_limb invert_limb_table sqr_diagonal sqr_diag_addlsh1
 mul_2 mul_3 mul_4 mul_5 mul_6
 addmul_2 addmul_3 addmul_4 addmul_5 addmul_6 addmul_7 addmul_8
 addlsh1_n sublsh1_n rsblsh1_n rsh1add_n rsh1sub_n
@@ -249,6 +250,32 @@ def find_asm_for_function(gmp_mpn_dir: str, search_path: list[str], func: str):
     return None
 
 
+_PROLOGUE_RE = re.compile(r"^\s*PROLOGUE\(\s*mpn_(\w+)\s*\)", re.M)
+_MULFUNC_PROLOGUE_RE = re.compile(r"^\s*MULFUNC_PROLOGUE\(([^)]*)\)", re.M)
+
+
+def extra_entry_points(gmp_srcdir: str, asm_results: list) -> set:
+    """Names of every mpn_<name> the selected asm files define.
+
+    Two forms count: a literal PROLOGUE(mpn_<name>), and the
+    MULFUNC_PROLOGUE(mpn_a mpn_b) list of a thin wrapper that just includes
+    another dir's file (e.g. x86_64/coreisbr/divrem_1.asm).  Real
+    multi-function files (MULTIFUNC) are skipped for the second form: they
+    build one function per OPERATION_ define, and the pairs already say
+    which of those were selected."""
+    names = set()
+    for path in sorted({r["asm_path"] for r in asm_results}):
+        with open(os.path.join(gmp_srcdir, path), errors="replace") as f:
+            text = f.read()
+        names.update(_PROLOGUE_RE.findall(text))
+        stem = os.path.splitext(os.path.basename(path))[0]
+        if stem not in MULTIFUNC:
+            for group in _MULFUNC_PROLOGUE_RE.findall(text):
+                names.update(w[len("mpn_"):] for w in group.split()
+                             if w.startswith("mpn_"))
+    return names
+
+
 def resolve(gmp_srcdir: str, cpu: str, tune: str):
     if cpu not in CPU_PATHS:
         sys.exit(f"unknown cpu: {cpu}")
@@ -288,6 +315,15 @@ def resolve(gmp_srcdir: str, cpu: str, tune: str):
     # Determine which mpn/generic/*.c files must be dropped to avoid
     # duplicate-symbol link failures.  Mapping is 1:1 by name -- if an asm
     # provides `add_n`, we must drop mpn/generic/add_n.c.
+    #
+    # Some asm files also define secondary entry points of other functions,
+    # e.g. divrem_1.asm in several dirs carries mpn_preinv_divrem_1 too, whose
+    # C version lives in generic/pre_divrem_1.c.  Scan the chosen asm files
+    # for literal PROLOGUE(mpn_<name>) lines and drop those C files as well.
+    for name in sorted(extra_entry_points(gmp_srcdir, asm_results)):
+        if name.startswith("preinv_"):
+            used_funcs.add("pre_" + name[len("preinv_"):])
+        used_funcs.add(name)
     drop_c = sorted(
         f"gmp/mpn/generic/{f}.c" for f in used_funcs
         if os.path.exists(os.path.join(gmp_srcdir, "mpn", "generic", f"{f}.c"))

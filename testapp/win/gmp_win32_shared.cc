@@ -11,9 +11,11 @@
 //    found.  Reinstalling the program may fix this problem."
 // before main() runs -- the OS does its own logging, no probe needed.
 
+#include <cstdlib>  // system()
+
 #include "pi/pi_chudnovsky.h"
 
-int main() {
+int wmain() {
   const int retval = RunPiBenchmark("Windows, dynamically linked");
   system("pause");
   return retval;

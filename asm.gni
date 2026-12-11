@@ -42,8 +42,12 @@ declare_args() {
   # zen, zen2, zen3, atom, silvermont, goldmont, ...
   gmp_x64_tune = ""
 
-  # Override the x86 CPU tune.  Default = "i686" (P6/Pentium-Pro baseline).
-  gmp_x86_tune = "i686"
+  # Override the x86 CPU tune.  Default = "" -> derive from the SIMD args, so
+  # the asm never uses instructions the rest of the build is not allowed to
+  # (e.g. the P6 asm uses CMOV, which a plain Pentium on NT 4.0 lacks).
+  # Recognised values include: pentium, pentiummmx, i686, pentium2, pentium3,
+  # pentium4, core2, nehalem, ...
+  gmp_x86_tune = ""
 
   # The assembler binary to invoke for asm files.  Same toolchain as the
   # C compiler -- if you target i686 mingw, this should be the matching
@@ -87,25 +91,57 @@ if (gmp_use_asm && (current_cpu == "x86" || current_cpu == "x64")) {
     # x86: SIMD args also work but x86 fallbacks are less interesting.
     if (gmp_x86_tune != "") {
       gmp_asm_tune = gmp_x86_tune
+    } else if (use_sse42) {
+      gmp_asm_tune = "nehalem"
     } else if (use_sse41) {
       gmp_asm_tune = "core2"
-    } else if (use_sse2) {
+    } else if (use_sse2 || use_sse3) {
       gmp_asm_tune = "pentium4"
+    } else if (use_sse) {
+      gmp_asm_tune = "pentium3"
+    } else if (is_winnt || use_x87) {
+      # i586 toolchain: no CMOV.  MMX is opt-in there (Pentium MMX).
+      if (use_mmx) {
+        gmp_asm_tune = "pentiummmx"
+      } else {
+        gmp_asm_tune = "pentium"
+      }
+    } else if (use_mmx) {
+      gmp_asm_tune = "pentium2"
     } else {
       gmp_asm_tune = "i686"
     }
   }
 
-  # Resolve toolchain bins.  Default to the project's MinGW cross dirs.
+  # Resolve toolchain bins.  Default to the as/ar of the same MinGW toolchain
+  # //build/toolchain/win:mingw compiles with (see there for the rules): the
+  # dir is tools/mingw/<host>/<flavor>, where <host> is "win" or "linux" and
+  # <flavor> follows the target CPU and use_llvm.  Using the active toolchain
+  # means nothing extra has to be downloaded just for the asm step.
   if (gmp_as == "") {
     if (current_os == "win") {
       if (current_cpu == "x64") {
-        gmp_as_path = "//tools/mingw/linux/x64/bin/x86_64-w64-mingw32-as"
-        gmp_ar_path = "//tools/mingw/linux/x64/bin/x86_64-w64-mingw32-ar"
+        _gmp_triple = "x86_64"
+        _gmp_flavor = "x64"
+      } else if (is_winnt || use_x87) {
+        _gmp_triple = "i586"
+        _gmp_flavor = "i586"
       } else {
-        gmp_as_path = "//tools/mingw/linux/i686/bin/i686-w64-mingw32-as"
-        gmp_ar_path = "//tools/mingw/linux/i686/bin/i686-w64-mingw32-ar"
+        _gmp_triple = "i686"
+        _gmp_flavor = "i686"
       }
+      if (use_llvm) {
+        _gmp_flavor += "_llvm"
+      }
+      if (host_os == "win") {
+        _gmp_bin = "//tools/mingw/win/$_gmp_flavor/bin"
+        _gmp_exe = ".exe"
+      } else {
+        _gmp_bin = "//tools/mingw/linux/$_gmp_flavor/bin"
+        _gmp_exe = ""
+      }
+      gmp_as_path = "$_gmp_bin/$_gmp_triple-w64-mingw32-as$_gmp_exe"
+      gmp_ar_path = "$_gmp_bin/$_gmp_triple-w64-mingw32-ar$_gmp_exe"
     } else {
       gmp_as_path = "as"
       gmp_ar_path = "ar"
@@ -142,11 +178,19 @@ if (gmp_use_asm && (current_cpu == "x86" || current_cpu == "x64")) {
                         "json")
   gmp_asm_pairs = _select.asm
   gmp_asm_drop_c = _select.drop_c
+
+  # One GMP_ASM_HAVE_<function> define per asm-provided function, for the
+  # sources that can't be dropped file by file (missing/mpn_sec_ops.c).
+  gmp_asm_have_defines = []
+  foreach(_pair, gmp_asm_pairs) {
+    gmp_asm_have_defines += [ "GMP_ASM_HAVE_" + _pair.function ]
+  }
 } else {
   gmp_asm_enabled = false
   gmp_asm_tune = "off"
   gmp_asm_pairs = []
   gmp_asm_drop_c = []
+  gmp_asm_have_defines = []
   gmp_asm_archive = ""
   gmp_asm_cpu_str = ""
   gmp_asm_os_str = ""
