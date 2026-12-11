@@ -228,7 +228,24 @@ CPU_PATHS = {
 # ---------------------------------------------------------------------------
 # Resolution.
 
-def find_asm_for_function(gmp_mpn_dir: str, search_path: list[str], func: str):
+_ABI_SUPPORT_RE = re.compile(r"^[ \t]*ABI_SUPPORT\((\w+)\)", re.M)
+
+
+def supports_abi(asm_file: str, abi) -> bool:
+    """True if the asm file can be used with the non-standard ABI `abi`
+    (None = the standard one, which every file supports).
+
+    Win64 passes arguments in different registers than every other x86_64
+    system; only files that say ABI_SUPPORT(DOS64) have the entry code for
+    it.  Same check as configure.ac's GMP_NONSTD_ABI."""
+    if abi is None:
+        return True
+    with open(asm_file, errors="replace") as f:
+        return abi in _ABI_SUPPORT_RE.findall(f.read())
+
+
+def find_asm_for_function(gmp_mpn_dir: str, search_path: list[str], func: str,
+                          abi=None):
     """Return (relpath_under_mpn, operation_define) for first asm file in
     `search_path` providing `func`, or None if not found.
 
@@ -236,16 +253,19 @@ def find_asm_for_function(gmp_mpn_dir: str, search_path: list[str], func: str):
       1. <dir>/<func>.asm                  (single-function file)
       2. <dir>/<parent>.asm for any parent in MULTIFUNC where `func` is
          in MULTIFUNC[parent].
+    Files that don't support `abi` are passed over, as if they didn't exist.
     """
     for d in search_path:
         # 1. direct match.
         direct = os.path.join(d, f"{func}.asm")
-        if os.path.exists(os.path.join(gmp_mpn_dir, direct)):
+        full = os.path.join(gmp_mpn_dir, direct)
+        if os.path.exists(full) and supports_abi(full, abi):
             return (f"mpn/{direct}", func)
         # 2. multifunc parents.
         for parent in _FUNC_TO_PARENTS.get(func, ()):
             cand = os.path.join(d, f"{parent}.asm")
-            if os.path.exists(os.path.join(gmp_mpn_dir, cand)):
+            full = os.path.join(gmp_mpn_dir, cand)
+            if os.path.exists(full) and supports_abi(full, abi):
                 return (f"mpn/{cand}", func)
     return None
 
@@ -276,13 +296,14 @@ def extra_entry_points(gmp_srcdir: str, asm_results: list) -> set:
     return names
 
 
-def resolve(gmp_srcdir: str, cpu: str, tune: str):
+def resolve(gmp_srcdir: str, cpu: str, tune: str, os_: str = "linux"):
     if cpu not in CPU_PATHS:
         sys.exit(f"unknown cpu: {cpu}")
     if tune not in CPU_PATHS[cpu]:
         sys.exit(f"unknown {cpu} tune: {tune}; "
                  f"available: {', '.join(sorted(CPU_PATHS[cpu]))}")
     search_path = CPU_PATHS[cpu][tune]
+    abi = "DOS64" if (cpu == "x64" and os_ == "win") else None
     gmp_mpn_dir = os.path.join(gmp_srcdir, "mpn")
 
     asm_results = []
@@ -290,7 +311,7 @@ def resolve(gmp_srcdir: str, cpu: str, tune: str):
 
     # Mandatory functions: pick asm if available, else leave to generic-C.
     for func in GMP_MPN_FUNCTIONS:
-        hit = find_asm_for_function(gmp_mpn_dir, search_path, func)
+        hit = find_asm_for_function(gmp_mpn_dir, search_path, func, abi)
         if hit:
             asm_path, op = hit
             asm_results.append({
@@ -302,7 +323,7 @@ def resolve(gmp_srcdir: str, cpu: str, tune: str):
 
     # Optional functions: include only if asm exists.
     for func in GMP_MPN_FUNCTIONS_OPTIONAL:
-        hit = find_asm_for_function(gmp_mpn_dir, search_path, func)
+        hit = find_asm_for_function(gmp_mpn_dir, search_path, func, abi)
         if hit:
             asm_path, op = hit
             asm_results.append({
@@ -343,6 +364,10 @@ def main():
     p.add_argument("--gmp-srcdir", required=True)
     p.add_argument("--cpu", required=True, choices=("x86", "x64"))
     p.add_argument("--tune", required=True)
+    p.add_argument("--os", dest="os_", default="linux",
+                   choices=("linux", "win"),
+                   help="Target OS; win + x64 restricts the choice to asm "
+                        "files that support the Win64 calling convention.")
     p.add_argument("--list-tunes", action="store_true")
     args = p.parse_args()
 
@@ -351,7 +376,7 @@ def main():
             print(f"{cpu}: {' '.join(sorted(CPU_PATHS[cpu]))}")
         return
 
-    out = resolve(args.gmp_srcdir, args.cpu, args.tune)
+    out = resolve(args.gmp_srcdir, args.cpu, args.tune, args.os_)
     json.dump(out, sys.stdout, indent=2)
     print()
 

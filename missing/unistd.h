@@ -5,6 +5,12 @@
 
 #pragma message("This unistd.h implementation is for Windows only!")
 
+#elif defined(__MINGW32__)
+
+/* MinGW ships a real <unistd.h>; this replacement is for MSVC and its
+ * typedefs clash with MinGW's <stdint.h>.  Hand over to the real one. */
+#include_next <unistd.h>
+
 #else /* _WIN32 */
 
 #ifndef _UNISTD_H

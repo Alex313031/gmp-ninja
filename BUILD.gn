@@ -28,13 +28,11 @@ group("gmp_shared") {
 
 group("gmp_test") {
   testonly = true
-  # NOTE: ":gmp_tests" (and friends -- gmp_tests_sources_*, add_ssaaaa,
-  # sub_ddmmss) are empty scaffolding placeholders.  Adding them here
-  # builds them as Windows executables with no main(), which the linker
-  # rejects with "undefined reference to WinMain@16".  Re-enable when
-  # someone fills in their `sources = []` lists from gmp/tests/.
-  deps = [ "testapp:gmp_testapps" ]
-  #deps += [ ":gmp_tests" ]
+  deps = [ "testapp:gmp_testapps" ]  # pi benchmark, static and shared
+  if (is_win) {
+    # GMP's own C test suite, one .exe per test.  See tests/BUILD.gn.
+    deps += [ "tests:gmp_tests" ]
+  }
 }
 
 config("gmp_config") {
@@ -332,85 +330,6 @@ source_set("printf") {
 source_set("scanf") {
   configs += [ ":gmp_config" ]
   sources = scanf_sources
-}
-
-executable("gmp_tests") {
-  if (is_win) {
-    # Console app: swap the default GUI subsystem for console; keep :unicode.
-    configs -= [ "//build/config/win:windowed_subsystem" ]
-    configs += [ "//build/config/win:console_subsystem" ]
-  }
-  configs += [ ":gmp_test_config" ]
-  defines = [ "__GMP_WITHIN_GMPXX" ]
-  sources = [
-  ]
-  deps = [
-    ":gmp_tests_sources_shared",
-  ]
-}
-
-static_library("gmp_tests_sources_static") {
-  configs += [ ":gmp_test_config" ]
-  defines = [ "_LIB" ]
-  sources = [
-  ]
-  deps = [
-    ":add_ssaaaa",
-    ":sub_ddmmss",
-  ]
-}
-
-shared_library("gmp_tests_sources_shared") {
-  configs += [ ":gmp_test_config" ]
-  defines = [ "__GMP_LIBGMP_DLL" ]
-  sources = [
-  ]
-  deps = [
-    ":add_ssaaaa",
-    ":sub_ddmmss",
-  ]
-}
-
-source_set("add_ssaaaa") {
-  configs += [ ":gmp_test_config" ]
-  defines = [ "main=devel_test_add_ssaaaa_main", ]
-  sources = [
-  ]
-}
-
-source_set("sub_ddmmss") {
-  configs += [ ":gmp_test_config" ]
-  defines = [ "main=devel_test_sub_ddmmss_main", ]
-  sources = [
-  ]
-}
-
-config("gmp_test_config") {
-  defines = [
-    "_CRT_NONSTDC_NO_DEPRECATE",
-    "_CRT_SECURE_NO_WARNINGS",
-    "__GMP_WITHIN_GMP",
-  ]
-  if (target_os == "win") {
-    defines += [
-      "WANT_WINSOCK2",
-    ]
-  }
-  include_dirs = [
-    "gmp",
-    "gmp/tests",
-    "missing",
-  ]
-  cflags_c = [ "-Wno-implicit-function-declaration" ]
-  cflags = [
-    "-Wno-constant-conversion",
-    "-Wno-tautological-constant-out-of-range-compare",
-    "-Wno-return-type",
-    "-Wno-visibility",
-    "-Wno-format",
-  ]
-  ldflags = [
-  ]
 }
 
 assert(current_cpu != "arm64", "GMP GN/Ninja only supported on x86 and x64!")

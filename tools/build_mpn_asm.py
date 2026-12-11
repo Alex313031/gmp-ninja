@@ -78,6 +78,7 @@ def main():
             "--gmp-srcdir", args.top_srcdir,
             "--cpu", args.cpu,
             "--tune", args.tune,
+            "--os", args.os_,
         ], stdout=f)
     if r.returncode != 0:
         sys.exit(f"select_mpn_asm.py failed (exit {r.returncode})")

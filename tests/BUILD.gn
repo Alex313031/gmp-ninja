@@ -1,0 +1,363 @@
+# Copyright (c) 2026 Alex313031
+
+# GMP's own test suite (gmp/tests), the C part of `make check`.
+#
+# Upstream builds one small program per test, and so does this: every test
+# is its own console .exe, named <suite>-<test>.exe, in
+# $root_out_dir/gmp_tests/ next to a copy of libgmp.dll.  They link against
+# the DLL, so what gets tested is the real library, asm included.
+#
+# A test passes if it exits with 0; a failure aborts with a message.  To run
+# them all, use tools/run_gmp_tests.py <out_dir>/gmp_tests (on Linux it goes
+# through wine).
+#
+# The test lists mirror check_PROGRAMS in gmp/tests/*/Makefile.am.  The C++
+# tests (gmp/tests/cxx) are not built yet.
+
+import("//build/config/win/win.gni")  # use_clang_cl
+
+gmp_tests_dir = "$root_out_dir/gmp_tests"
+
+config("gmp_tests_config") {
+  defines = [
+    "_CRT_NONSTDC_NO_DEPRECATE",
+    "_CRT_SECURE_NO_WARNINGS",
+
+    # Import from libgmp.dll.  Also covers the internal symbols and data
+    # tables the tests poke at, which gmp-impl.h declares the same way.
+    "__GMP_LIBGMP_DLL",
+  ]
+  include_dirs = [
+    "../gmp",
+    "../gmp/tests",
+    "../missing",
+    "include",  # mpn/perfsqr.h
+  ]
+  if (current_cpu == "x86") {
+    include_dirs += [ "../missing/x86" ]
+  } else {
+    include_dirs += [ "../missing/x64" ]
+  }
+
+  # Upstream test code, built as-is.
+  cflags = [ "-w" ]
+
+  if (is_win) {
+    # missing/config.h says there is no <unistd.h> or <sys/time.h> on Windows
+    # (true for MSVC), so the test helpers skip them and then call isatty()
+    # and gettimeofday() undeclared.  MinGW has both; pull them in up front.
+    if (use_clang_cl) {
+      cflags += [
+        "/FIio.h",
+        "/FIsys/time.h",
+      ]
+    } else {
+      cflags += [
+        "-include",
+        "io.h",
+        "-include",
+        "sys/time.h",
+      ]
+    }
+  }
+}
+
+# tests/libtests.la: helpers shared by every test (reference implementations,
+# memory checking, random seeding, tracing).
+static_library("gmp_libtests") {
+  testonly = true
+  configs += [ ":gmp_tests_config" ]
+  if (is_win) {
+    configs -= [ "//build/config/win:unicode_base" ]
+  }
+  sources = [
+    "../gmp/tests/memory.c",
+    "../gmp/tests/misc.c",
+    "../gmp/tests/refmpf.c",
+    "../gmp/tests/refmpn.c",
+    "../gmp/tests/refmpq.c",
+    "../gmp/tests/refmpz.c",
+    "../gmp/tests/spinner.c",
+    "../gmp/tests/trace.c",
+    "x86_fpucw.c",
+  ]
+  deps = [ "//src/gmp-ninja:libgmp" ]
+}
+
+copy("gmp_tests_dll") {
+  testonly = true
+  sources = [ "$root_out_dir/libgmp.dll" ]
+  outputs = [ "$gmp_tests_dir/{{source_file_part}}" ]
+  deps = [ "//src/gmp-ninja:libgmp" ]
+}
+
+# One executable per entry of `tests`, each built from
+# gmp/tests/<dir>/<test>.c, plus a group named after the target.
+template("gmp_test_suite") {
+  _suite = target_name
+  _dir = invoker.dir
+  _targets = []
+  foreach(_test, invoker.tests) {
+    _name = "${_suite}-${_test}"
+    _targets += [ ":$_name" ]
+    executable(_name) {
+      testonly = true
+      configs += [ ":gmp_tests_config" ]
+      if (is_win) {
+        # Plain C console programs with a narrow main().
+        configs -= [
+          "//build/config/win:windowed_subsystem",
+          "//build/config/win:unicode",
+        ]
+        configs += [
+          "//build/config/win:console_subsystem",
+          "//build/config/win:ansi",
+        ]
+      }
+      sources = [ "../gmp/tests/$_dir/$_test.c" ]
+      output_dir = gmp_tests_dir
+      deps = [
+        ":gmp_libtests",
+        ":gmp_tests_dll",
+        "//src/gmp-ninja:libgmp",
+      ]
+    }
+  }
+  group(_suite) {
+    testonly = true
+    deps = _targets
+  }
+}
+
+gmp_test_suite("top") {
+  dir = "."
+  tests = [
+    "t-bswap",
+    "t-constants",
+    "t-count_zeros",
+    "t-hightomask",
+    "t-modlinv",
+    "t-popc",
+    "t-parity",
+    "t-sub",
+  ]
+}
+
+gmp_test_suite("mpn") {
+  dir = "mpn"
+  tests = [
+    "t-asmtype",
+    "t-aors_1",
+    "t-divrem_1",
+    "t-mod_1",
+    "t-fat",
+    "t-get_d",
+    "t-instrument",
+    "t-iord_u",
+    "t-mp_bases",
+    "t-perfsqr",
+    "t-scan",
+    "logic",
+    "t-toom22",
+    "t-toom32",
+    "t-toom33",
+    "t-toom42",
+    "t-toom43",
+    "t-toom44",
+    "t-toom52",
+    "t-toom53",
+    "t-toom54",
+    "t-toom62",
+    "t-toom63",
+    "t-toom6h",
+    "t-toom8h",
+    "t-toom2-sqr",
+    "t-toom3-sqr",
+    "t-toom4-sqr",
+    "t-toom6-sqr",
+    "t-toom8-sqr",
+    "t-div",
+    "t-mul",
+    "t-mullo",
+    "t-sqrlo",
+    "t-mulmod_bnm1",
+    "t-sqrmod_bnm1",
+    "t-mulmid",
+    "t-mulmod_bknp1",
+    "t-sqrmod_bknp1",
+    "t-addaddmul",
+    "t-hgcd",
+    "t-hgcd_appr",
+    "t-matrix22",
+    "t-invert",
+    "t-bdiv",
+    "t-fib2m",
+    "t-broot",
+    "t-brootinv",
+    "t-minvert",
+    "t-sizeinbase",
+    "t-gcd_11",
+    "t-gcd_22",
+    "t-gcdext_1",
+  ]
+}
+
+gmp_test_suite("mpz") {
+  dir = "mpz"
+  tests = [
+    "reuse",
+    "t-addsub",
+    "t-cmp",
+    "t-mul",
+    "t-mul_i",
+    "t-tdiv",
+    "t-tdiv_ui",
+    "t-fdiv",
+    "t-fdiv_ui",
+    "t-cdiv_ui",
+    "t-gcd",
+    "t-gcd_ui",
+    "t-lcm",
+    "t-invert",
+    "dive",
+    "dive_ui",
+    "t-sqrtrem",
+    "convert",
+    "io",
+    "t-inp_str",
+    "logic",
+    "t-bit",
+    "t-powm",
+    "t-powm_ui",
+    "t-pow",
+    "t-div_2exp",
+    "t-root",
+    "t-perfsqr",
+    "t-perfpow",
+    "t-jac",
+    "t-bin",
+    "t-get_d",
+    "t-get_d_2exp",
+    "t-get_si",
+    "t-set_d",
+    "t-set_si",
+    "t-lucm",
+    "t-fac_ui",
+    "t-mfac_uiui",
+    "t-primorial_ui",
+    "t-fib_ui",
+    "t-lucnum_ui",
+    "t-scan",
+    "t-fits",
+    "t-divis",
+    "t-divis_2exp",
+    "t-cong",
+    "t-cong_2exp",
+    "t-sizeinbase",
+    "t-set_str",
+    "t-aorsmul",
+    "t-cmp_d",
+    "t-cmp_si",
+    "t-hamdist",
+    "t-oddeven",
+    "t-popcount",
+    "t-set_f",
+    "t-io_raw",
+    "t-import",
+    "t-export",
+    "t-pprime_p",
+    "t-nextprime",
+    "t-remove",
+    "t-limbs",
+  ]
+}
+
+gmp_test_suite("mpq") {
+  dir = "mpq"
+  tests = [
+    "t-aors",
+    "t-cmp",
+    "t-cmp_ui",
+    "t-cmp_si",
+    "t-equal",
+    "t-get_d",
+    "t-get_str",
+    "t-inp_str",
+    "t-inv",
+    "t-md_2exp",
+    "t-set_f",
+    "t-set_str",
+    "io",
+    "reuse",
+    "t-cmp_z",
+  ]
+}
+
+gmp_test_suite("mpf") {
+  dir = "mpf"
+  tests = [
+    "t-dm2exp",
+    "t-conv",
+    "t-add",
+    "t-sub",
+    "t-sqrt",
+    "t-sqrt_ui",
+    "t-muldiv",
+    "reuse",
+    "t-cmp_d",
+    "t-cmp_si",
+    "t-div",
+    "t-fits",
+    "t-get_d",
+    "t-get_d_2exp",
+    "t-get_si",
+    "t-get_ui",
+    "t-gsprec",
+    "t-inp_str",
+    "t-int_p",
+    "t-mul_ui",
+    "t-set",
+    "t-set_q",
+    "t-set_si",
+    "t-set_ui",
+    "t-trunc",
+    "t-ui_div",
+    "t-eq",
+    "t-pow_ui",
+  ]
+}
+
+gmp_test_suite("rand") {
+  dir = "rand"
+  tests = [
+    "t-iset",
+    "t-lc2exp",
+    "t-mt",
+    "t-rand",
+    "t-urbui",
+    "t-urmui",
+    "t-urndmm",
+  ]
+}
+
+gmp_test_suite("misc") {
+  dir = "misc"
+  tests = [
+    "t-printf",
+    "t-scanf",
+    "t-locale",
+  ]
+}
+
+group("gmp_tests") {
+  testonly = true
+  deps = [
+    ":top",
+    ":mpn",
+    ":mpz",
+    ":mpq",
+    ":mpf",
+    ":rand",
+    ":misc",
+  ]
+}
