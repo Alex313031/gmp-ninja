@@ -334,14 +334,9 @@ source_set("scanf") {
 
 executable("gmp_tests") {
   if (is_win) {
-    configs -= [
-      "//build/config/win:windowed_subsystem",
-      "//build/config/win:unicode",
-    ]
-    configs += [
-      "//build/config/win:console_subsystem",
-      "//build/config/win:console_unicode",
-    ]
+    # Console app: swap the default GUI subsystem for console; keep :unicode.
+    configs -= [ "//build/config/win:windowed_subsystem" ]
+    configs += [ "//build/config/win:console_subsystem" ]
   }
   configs += [ ":gmp_test_config" ]
   defines = [ "__GMP_WITHIN_GMPXX" ]

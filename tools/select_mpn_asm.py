@@ -30,6 +30,10 @@ OPERATION_<name> macro.  The "drop_c" list tells the build which generic
 C files to *skip* (because they're now provided by asm), preventing
 duplicate symbols at link time.
 """
+# Keeps annotations such as list[str] from being evaluated, which fails
+# before Python 3.9; 3.7 is the newest there is for Windows XP.
+from __future__ import annotations
+
 import argparse
 import json
 import os

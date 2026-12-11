@@ -24,6 +24,10 @@ Variables produced:
 
 Run via tools/extract_source_lists.py or via the toplevel regen_all.sh.
 """
+# Keeps annotations such as list[str] from being evaluated, which fails
+# before Python 3.9; 3.7 is the newest there is for Windows XP.
+from __future__ import annotations
+
 import os
 import re
 import sys

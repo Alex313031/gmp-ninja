@@ -17,7 +17,6 @@ static_library("pi_chudnovsky") {
   if (is_win) {
     configs += [
       "//build/config/win:console_subsystem",
-      "//build/config/win:console_unicode",
     ]
   }
   sources = [

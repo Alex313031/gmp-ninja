@@ -14,6 +14,10 @@ into a single command:
 Outputs the archive at --out-archive.  Intermediate artifacts (config.m4,
 the JSON pair list) live next to the archive for debugging.
 """
+# Keeps annotations such as list[str] from being evaluated, which fails
+# before Python 3.9; 3.7 is the newest there is for Windows XP.
+from __future__ import annotations
+
 import argparse
 import os
 import subprocess
@@ -88,7 +92,9 @@ def main():
         "--m4", args.m4,
         "--as", args.as_bin,
         "--ar", args.ar,
-        "--asflags", args.asflags,
+        # One argument: flags start with a dash, and argparse would take a
+        # separate "--32" for an option of its own.
+        "--asflags=" + args.asflags,
         "--jobs", str(args.jobs),
     ])
 

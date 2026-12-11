@@ -8,6 +8,10 @@ runs m4 + the assembler to produce a .o, then bundles them into a .a via ar.
 Designed to be invoked as a single GN action; runs the per-asm builds in
 parallel using a thread pool.
 """
+# Keeps annotations such as list[str] from being evaluated, which fails
+# before Python 3.9; 3.7 is the newest there is for Windows XP.
+from __future__ import annotations
+
 import argparse
 import concurrent.futures as cf
 import json
@@ -16,6 +20,20 @@ import shutil
 import subprocess
 import sys
 import tempfile
+
+
+def stage_asm(src: str, dst: str) -> None:
+    """Place the asm file in the stage dir: a symlink where possible, else a copy.
+
+    Windows XP has no CreateSymbolicLink at all (NotImplementedError), and
+    later Windows only allows it with admin rights or Developer Mode (OSError).
+    m4 only reads the file and resolves its includes against the cwd and
+    config.m4, never against the file's real location, so a copy is equivalent.
+    """
+    try:
+        os.symlink(src, dst)
+    except (NotImplementedError, OSError):
+        shutil.copy2(src, dst)
 
 
 def compile_one(idx: int, asm_abs: str, op: str, top_srcdir: str,
@@ -41,7 +59,7 @@ def compile_one(idx: int, asm_abs: str, op: str, top_srcdir: str,
         stage_subdir = os.path.join(stage_mpn, asm_subdir_under_mpn)
         os.makedirs(stage_subdir, exist_ok=True)
         shutil.copy2(config_m4, os.path.join(stage, "config.m4"))
-        os.symlink(asm_abs, os.path.join(stage_mpn, asm_path_under_mpn))
+        stage_asm(asm_abs, os.path.join(stage_mpn, asm_path_under_mpn))
 
         # Output .o name: <op>.o (function name is unique).
         out_s = os.path.join(out_dir, f"{op}.s")

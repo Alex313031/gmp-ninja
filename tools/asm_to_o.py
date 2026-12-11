@@ -22,6 +22,20 @@ import sys
 import tempfile
 
 
+def stage_asm(src: str, dst: str) -> None:
+    """Place the asm file in the stage dir: a symlink where possible, else a copy.
+
+    Windows XP has no CreateSymbolicLink at all (NotImplementedError), and
+    later Windows only allows it with admin rights or Developer Mode (OSError).
+    m4 only reads the file and resolves its includes against the cwd and
+    config.m4, never against the file's real location, so a copy is equivalent.
+    """
+    try:
+        os.symlink(src, dst)
+    except (NotImplementedError, OSError):
+        shutil.copy2(src, dst)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--asm", required=True,
@@ -90,7 +104,7 @@ def main():
         shutil.copy2(config_m4, os.path.join(stage, "config.m4"))
 
         # Symlink the asm file at <stage>/mpn/<sub>/<name>.asm.
-        os.symlink(asm, os.path.join(stage_mpn, asm_path_under_mpn))
+        stage_asm(asm, os.path.join(stage_mpn, asm_path_under_mpn))
 
         # Step 1: m4.  cwd = <stage>/mpn/, file = <sub>/<name>.asm.
         m4_cmd = [

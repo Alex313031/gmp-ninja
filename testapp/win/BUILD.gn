@@ -6,13 +6,11 @@
 import("//src/gmp-ninja/asm.gni")
 
 executable("test_gmp_win32_static") {
-  configs -= [
-    "//build/config/win:windowed_subsystem",
-    "//build/config/win:unicode",
-  ]
+  # Console app: swap the default GUI subsystem for console; keep the default
+  # :unicode charset/entry.
+  configs -= [ "//build/config/win:windowed_subsystem" ]
   configs += [
     "//build/config/win:console_subsystem",
-    "//build/config/win:console_unicode",
     ":gmp_win32_static_config",
   ]
   sources = [ "gmp_win32_static.cc" ]
@@ -34,13 +32,11 @@ executable("test_gmp_win32_static") {
 }
 
 executable("test_gmp_win32_shared") {
-  configs -= [
-    "//build/config/win:windowed_subsystem",
-    "//build/config/win:unicode",
-  ]
+  # Console app: swap the default GUI subsystem for console; keep the default
+  # :unicode charset/entry.
+  configs -= [ "//build/config/win:windowed_subsystem" ]
   configs += [
     "//build/config/win:console_subsystem",
-    "//build/config/win:console_unicode",
     ":gmp_win32_shared_config",
   ]
   sources = [ "gmp_win32_shared.cc" ]
@@ -53,7 +49,6 @@ executable("test_gmp_win32_shared") {
 
 config("gmp_win32_static_config") {
   ldflags = []
-  configs = [ "//build/config/win:console_unicode", ]
   if (gmp_asm_enabled) {
     # libgmp_static.a is pure-C; pull in libgmp_asm.a separately so the
     # static benchmark exercises the same asm impls as the shared one.
@@ -73,5 +68,4 @@ config("gmp_win32_shared_config") {
   # No rpath equivalent needed on Windows -- the loader searches the
   # app's directory first, so libgmp.dll / libgmpxx.dll dropped beside
   # the .exe are picked up automatically.
-  configs = [ "//build/config/win:console_unicode", ]
 }
