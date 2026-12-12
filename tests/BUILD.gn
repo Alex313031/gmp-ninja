@@ -1,20 +1,25 @@
 # Copyright (c) 2026 Alex313031
 
-# GMP's own test suite (gmp/tests), the C part of `make check`.
+# GMP's own test suite (gmp/tests), i.e. `make check`.
 #
 # Upstream builds one small program per test, and so does this: every test
 # is its own console .exe, named <suite>-<test>.exe, in
-# $root_out_dir/gmp_tests/ next to a copy of libgmp.dll.  They link against
-# the DLL, so what gets tested is the real library, asm included.
+# $root_out_dir/gmp_tests/ next to a copy of libgmp.dll.  The C tests link
+# against the DLL, so what gets tested is the real library, asm included.
+#
+# The C++ tests (suite "cxx") link GMP statically instead, asm included.
+# libgmpxx.dll carries its own static copy of the C++ runtime, and a test
+# .exe would carry a second one; handing std::ostream and friends from one
+# to the other, as the iostream tests do, isn't safe.
 #
 # A test passes if it exits with 0; a failure aborts with a message.  To run
 # them all, use tools/run_gmp_tests.py <out_dir>/gmp_tests (on Linux it goes
 # through wine).
 #
-# The test lists mirror check_PROGRAMS in gmp/tests/*/Makefile.am.  The C++
-# tests (gmp/tests/cxx) are not built yet.
+# The test lists mirror check_PROGRAMS in gmp/tests/*/Makefile.am.
 
 import("//build/config/win/win.gni")  # use_clang_cl
+import("//src/gmp-ninja/asm.gni")
 
 gmp_tests_dir = "$root_out_dir/gmp_tests"
 
@@ -22,10 +27,6 @@ config("gmp_tests_config") {
   defines = [
     "_CRT_NONSTDC_NO_DEPRECATE",
     "_CRT_SECURE_NO_WARNINGS",
-
-    # Import from libgmp.dll.  Also covers the internal symbols and data
-    # tables the tests poke at, which gmp-impl.h declares the same way.
-    "__GMP_LIBGMP_DLL",
   ]
   include_dirs = [
     "../gmp",
@@ -62,26 +63,62 @@ config("gmp_tests_config") {
   }
 }
 
+# For everything that uses libgmp.dll.
+config("gmp_tests_dll_config") {
+  # Import from the DLL.  Also covers the internal symbols and data tables
+  # the tests poke at, which gmp-impl.h declares the same way.
+  defines = [ "__GMP_LIBGMP_DLL" ]
+}
+
+# For the statically linked tests: pulls in the asm archive the same way the
+# static pi benchmark does (see testapp/win/BUILD.gn for why --whole-archive).
+config("gmp_tests_static_config") {
+  ldflags = []
+  if (gmp_asm_enabled) {
+    ldflags += [
+      "-Wl,--whole-archive",
+      rebase_path(gmp_asm_archive, root_build_dir),
+      "-Wl,--no-whole-archive",
+    ]
+  }
+}
+
 # tests/libtests.la: helpers shared by every test (reference implementations,
-# memory checking, random seeding, tracing).
+# memory checking, random seeding, tracing).  Built twice, since code that
+# imports GMP from the DLL and code that links it statically compile
+# differently.
+gmp_libtests_sources = [
+  "../gmp/tests/memory.c",
+  "../gmp/tests/misc.c",
+  "../gmp/tests/refmpf.c",
+  "../gmp/tests/refmpn.c",
+  "../gmp/tests/refmpq.c",
+  "../gmp/tests/refmpz.c",
+  "../gmp/tests/spinner.c",
+  "../gmp/tests/trace.c",
+  "x86_fpucw.c",
+]
+
 static_library("gmp_libtests") {
+  testonly = true
+  configs += [
+    ":gmp_tests_config",
+    ":gmp_tests_dll_config",
+  ]
+  if (is_win) {
+    configs -= [ "//build/config/win:unicode_base" ]
+  }
+  sources = gmp_libtests_sources
+  deps = [ "//src/gmp-ninja:libgmp" ]
+}
+
+static_library("gmp_libtests_static") {
   testonly = true
   configs += [ ":gmp_tests_config" ]
   if (is_win) {
     configs -= [ "//build/config/win:unicode_base" ]
   }
-  sources = [
-    "../gmp/tests/memory.c",
-    "../gmp/tests/misc.c",
-    "../gmp/tests/refmpf.c",
-    "../gmp/tests/refmpn.c",
-    "../gmp/tests/refmpq.c",
-    "../gmp/tests/refmpz.c",
-    "../gmp/tests/spinner.c",
-    "../gmp/tests/trace.c",
-    "x86_fpucw.c",
-  ]
-  deps = [ "//src/gmp-ninja:libgmp" ]
+  sources = gmp_libtests_sources
 }
 
 copy("gmp_tests_dll") {
@@ -91,11 +128,16 @@ copy("gmp_tests_dll") {
   deps = [ "//src/gmp-ninja:libgmp" ]
 }
 
-# One executable per entry of `tests`, each built from
-# gmp/tests/<dir>/<test>.c, plus a group named after the target.
+# One executable per entry of `tests`, plus a group named after the target.
+#
+#   dir     directory under gmp/tests the sources are in
+#   tests   test names; each is built from <dir>/<test>.c (or .cc)
+#   cxx     true for the C++ suite: .cc sources, GMP linked statically
+#   extra_sources   list of [ test, another file in <dir> ] pairs (optional)
 template("gmp_test_suite") {
   _suite = target_name
   _dir = invoker.dir
+  _cxx = defined(invoker.cxx) && invoker.cxx
   _targets = []
   foreach(_test, invoker.tests) {
     _name = "${_suite}-${_test}"
@@ -104,7 +146,7 @@ template("gmp_test_suite") {
       testonly = true
       configs += [ ":gmp_tests_config" ]
       if (is_win) {
-        # Plain C console programs with a narrow main().
+        # Plain console programs with a narrow main().
         configs -= [
           "//build/config/win:windowed_subsystem",
           "//build/config/win:unicode",
@@ -114,13 +156,38 @@ template("gmp_test_suite") {
           "//build/config/win:ansi",
         ]
       }
-      sources = [ "../gmp/tests/$_dir/$_test.c" ]
       output_dir = gmp_tests_dir
-      deps = [
-        ":gmp_libtests",
-        ":gmp_tests_dll",
-        "//src/gmp-ninja:libgmp",
-      ]
+      if (_cxx) {
+        sources = [ "../gmp/tests/$_dir/$_test.cc" ]
+        configs += [ ":gmp_tests_static_config" ]
+        deps = [ ":gmp_libtests_static" ]
+        if (gmp_asm_enabled) {
+          deps += [
+            "//src/gmp-ninja:gmp_asm",
+            "//src/gmp-ninja:libgmpxx_static_with_asm",
+          ]
+        } else {
+          deps += [
+            "//src/gmp-ninja:libgmp_static",
+            "//src/gmp-ninja:libgmpxx_static",
+          ]
+        }
+      } else {
+        sources = [ "../gmp/tests/$_dir/$_test.c" ]
+        configs += [ ":gmp_tests_dll_config" ]
+        deps = [
+          ":gmp_libtests",
+          ":gmp_tests_dll",
+          "//src/gmp-ninja:libgmp",
+        ]
+      }
+      if (defined(invoker.extra_sources)) {
+        foreach(_extra, invoker.extra_sources) {
+          if (_extra[0] == _test) {
+            sources += [ "../gmp/tests/$_dir/" + _extra[1] ]
+          }
+        }
+      }
     }
   }
   group(_suite) {
@@ -349,6 +416,39 @@ gmp_test_suite("misc") {
   ]
 }
 
+gmp_test_suite("cxx") {
+  dir = "cxx"
+  cxx = true
+  tests = [
+    "t-binary",
+    "t-cast",
+    "t-cxx11",
+    "t-headers",
+    "t-iostream",
+    "t-istream",
+    "t-locale",
+    "t-misc",
+    "t-mix",
+    "t-ops",
+    "t-ops2qf",
+    "t-ops2f",
+    "t-ops3",
+    "t-ostream",
+    "t-prec",
+    "t-ternary",
+    "t-unary",
+    "t-do-exceptions-work-at-all-with-this-compiler",
+    "t-ops2z",
+    "t-assign",
+    "t-constr",
+    "t-rand",
+  ]
+  extra_sources = [ [
+        "t-locale",
+        "clocale.c",
+      ] ]
+}
+
 group("gmp_tests") {
   testonly = true
   deps = [
@@ -359,5 +459,6 @@ group("gmp_tests") {
     ":mpf",
     ":rand",
     ":misc",
+    ":cxx",
   ]
 }

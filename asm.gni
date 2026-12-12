@@ -99,15 +99,12 @@ if (gmp_use_asm && (current_cpu == "x86" || current_cpu == "x64")) {
       gmp_asm_tune = "pentium4"
     } else if (use_sse) {
       gmp_asm_tune = "pentium3"
-    } else if (is_winnt || use_x87) {
-      # i586 toolchain: no CMOV.  MMX is opt-in there (Pentium MMX).
-      if (use_mmx) {
-        gmp_asm_tune = "pentiummmx"
-      } else {
-        gmp_asm_tune = "pentium"
-      }
     } else if (use_mmx) {
-      gmp_asm_tune = "pentium2"
+      # MMX-only builds use the i586 toolchain: no CMOV (Pentium MMX).
+      gmp_asm_tune = "pentiummmx"
+    } else if (is_winnt || use_x87) {
+      # i586 toolchain, plain Pentium.
+      gmp_asm_tune = "pentium"
     } else {
       gmp_asm_tune = "i686"
     }
@@ -123,7 +120,7 @@ if (gmp_use_asm && (current_cpu == "x86" || current_cpu == "x64")) {
       if (current_cpu == "x64") {
         _gmp_triple = "x86_64"
         _gmp_flavor = "x64"
-      } else if (is_winnt || use_x87) {
+      } else if (is_winnt || use_x87 || (use_mmx && !use_sse)) {
         _gmp_triple = "i586"
         _gmp_flavor = "i586"
       } else {
